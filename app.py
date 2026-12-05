@@ -258,32 +258,13 @@ if df is not None:
                 st.plotly_chart(fig_miss, use_container_width=True)
             else:
                 st.info("No missing values to plot.")
-        with tab2:
-         v1, v2 = st.columns(2)
-        with v1:
-            st.subheader("Missing Values Distribution")
-            if audit["missing_summary"]:
-                miss_chart_df = pd.DataFrame.from_dict(audit["missing_summary"], orient="index").reset_index()
-                miss_chart_df.columns = ["Column", "Missing Count", "Missing %"]
-                fig_miss = px.bar(
-                    miss_chart_df,
-                    x="Column",
-                    y="Missing Count",
-                    text="Missing %",
-                    color="Missing Count",
-                    color_continuous_scale="Oranges",
-                    title="Missing Values per Column",
-                )
-                st.plotly_chart(fig_miss, use_container_width=True)
-            else:
-                st.info("No missing values to plot.")
-
+        
         with v2:
             st.subheader("Numeric Distribution & Outlier Explorer")
             if audit["numeric_cols"]:
                 c_sel1, c_sel2 = st.columns([2, 1])
                 selected_num_col = c_sel1.selectbox("Select numeric column:", audit["numeric_cols"])
-                chart_type = c_sel2.selectbox("Chart style:", ["Histogram + Box", "Box Plot", "Violin Plot"])
+                chart_type = c_sel2.selectbox("Chart style:", ["Histogram + Box", "Violin Plot"])
 
                 plot_df = df[[selected_num_col]].dropna()
                 if len(plot_df) > 5000:
@@ -307,19 +288,17 @@ if df is not None:
                         color_discrete_sequence=["#F97316"],
                         title=f"Box Plot & Outliers for {selected_num_col}",
                     )
-                else:
                     fig_dist = px.violin(
                         plot_df,
                         y=selected_num_col,
                         box=True,
                         points="outliers",
-                        color_discrete_sequence=["#2563EB"],
-                        title=f"Violin Density & Outliers for {selected_num_col}",
+                        color_discrete_sequence=["#7C3AED"],
+                        title=f"Density & Outliers for {selected_num_col}",
                     )
                 st.plotly_chart(fig_dist, use_container_width=True)
             else:
                 st.info("No numeric columns available for outlier plotting.")
-        
         
     with tab3:
         with st.spinner("Generating plain-English insights and remediation scripts..."):
