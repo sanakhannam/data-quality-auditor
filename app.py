@@ -284,7 +284,7 @@ if df is not None:
                         plot_df,
                         y=selected_num_col,
                         points="outliers",
-                        color_discrete_sequence=["#F97316"],
+                        color_discrete_sequence=["#2563EB"],
                         title=f"Box Plot & Outliers for {selected_num_col}",
                     )
                 else:
