@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 import plotly.express as px
 from auditor import run_data_audit
 from ai_helper import generate_ai_insights
@@ -22,18 +23,122 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Header
 st.title("🔍 AI-Powered Automated Data Quality & Anomaly Auditor")
 st.markdown(
-    "Upload a raw **CSV** or **Excel** dataset to automatically detect missing values, duplicates, "
-    "schema mismatches, and statistical outliers—complete with visual diagnostics and AI-generated Python/SQL cleaning scripts."
+    "Upload a raw **CSV/Excel** file, paste a **Kaggle/GitHub CSV URL**, or test on **large built-in real-world datasets** "
+    "to automatically detect missing values, duplicates, schema mismatches, and statistical outliers."
 )
 
-# Sidebar Controls
+
+@st.cache_data
+def generate_large_ecommerce_data(n_rows: int = 5000) -> pd.DataFrame:
+    rng = np.random.default_rng(42)
+    categories = ["Electronics", "Furniture", "Clothing", "Home & Kitchen", "Beauty", "Sports"]
+    regions = ["North", "South", "East", "West", "Central"]
+    payment_modes = ["UPI", "Credit Card", "Debit Card", "Net Banking", "COD"]
+
+    dates = pd.date_range("2025-01-01", "2026-11-30", freq="h")
+    sampled_dates = rng.choice(dates, size=n_rows).astype(str)
+
+    qty = rng.integers(1, 15, size=n_rows).astype(float)
+    unit_price = np.round(rng.uniform(200, 45000, size=n_rows), 2)
+    total_sales = np.round(qty * unit_price, 2)
+
+    df = pd.DataFrame(
+        {
+            "Transaction_ID": [f"TXN-{100000 + i}" for i in range(n_rows)],
+            "Customer_ID": [f"CUST-{rng.integers(1000, 3500)}" for _ in range(n_rows)],
+            "Order_Date": sampled_dates,
+            "Category": rng.choice(categories, size=n_rows),
+            "Region": rng.choice(regions, size=n_rows),
+            "Payment_Mode": rng.choice(payment_modes, size=n_rows),
+            "Quantity": qty,
+            "Unit_Price": unit_price,
+            "Total_Sales": total_sales,
+        }
+    )
+
+    df.loc[rng.choice(n_rows, size=int(n_rows * 0.06), replace=False), "Customer_ID"] = np.nan
+    df.loc[rng.choice(n_rows, size=int(n_rows * 0.04), replace=False), "Region"] = np.nan
+    df.loc[rng.choice(n_rows, size=int(n_rows * 0.03), replace=False), "Total_Sales"] = np.nan
+    df.loc[rng.choice(n_rows, size=25, replace=False), "Order_Date"] = "INVALID_DATE_ERR"
+    df.loc[rng.choice(n_rows, size=18, replace=False), "Unit_Price"] = 899999.0
+    df.loc[rng.choice(n_rows, size=18, replace=False), "Total_Sales"] = 4500000.0
+    df.loc[rng.choice(n_rows, size=14, replace=False), "Quantity"] = -3
+
+    duplicates = df.iloc[rng.choice(n_rows, size=120, replace=False)]
+    df = pd.concat([df, duplicates], ignore_index=True)
+    return df
+
+
+@st.cache_data
+def load_remote_csv(url: str) -> pd.DataFrame:
+    return pd.read_csv(url)
 with st.sidebar:
-    st.header("1. Upload Dataset")
-    uploaded_file = st.file_uploader("Choose a CSV or Excel file", type=["csv", "xlsx"])
-    use_sample = st.checkbox("Use built-in sample messy dataset (`sample_data.csv`)", value=True)
+    st.header("1. Choose Data Source")
+    data_source = st.radio(
+        "Select how to load data:",
+        [
+            "Built-in Benchmark Datasets",
+            "Upload CSV / Excel File",
+            "Load from Online CSV URL",
+        ],
+    )
+
+    df = None
+    dataset_name = ""
+
+    if data_source == "Built-in Benchmark Datasets":
+        benchmark_choice = st.selectbox(
+            "Select a sample dataset:",
+            [
+                "Kaggle-Style E-Commerce Sales (5,120 rows - Messy)",
+                "Kaggle Classic: Titanic Survival Dataset (891 rows - Real)",
+                "Kaggle Classic: Iris Flower Dataset (150 rows - Clean)",
+            ],
+        )
+        if "E-Commerce" in benchmark_choice:
+            df = generate_large_ecommerce_data(5000)
+            dataset_name = "ecommerce_sales_5k_messy.csv"
+        elif "Titanic" in benchmark_choice:
+            try:
+                titanic_url = "https://githubusercontent.com"
+                df = load_remote_csv(titanic_url)
+                dataset_name = "kaggle_titanic_dataset.csv"
+            except Exception as e:
+                st.error(f"Could not fetch Titanic dataset (check internet): {e}")
+        elif "Iris" in benchmark_choice:
+            try:
+                iris_url = "https://githubusercontent.com"
+                df = load_remote_csv(iris_url)
+                dataset_name = "kaggle_iris_dataset.csv"
+            except Exception as e:
+                st.error(f"Could not fetch Iris dataset: {e}")
+
+    elif data_source == "Upload CSV / Excel File":
+        uploaded_file = st.file_uploader("Upload any large CSV or Excel file", type=["csv", "xlsx"])
+        if uploaded_file is not None:
+            try:
+                if uploaded_file.name.endswith(".csv"):
+                    df = pd.read_csv(uploaded_file)
+                else:
+                    df = pd.read_excel(uploaded_file)
+                dataset_name = uploaded_file.name
+            except Exception as e:
+                st.error(f"Error reading uploaded file: {e}")
+
+    elif data_source == "Load from Online CSV URL":
+        csv_url = st.text_input(
+            "Paste direct raw CSV URL:",
+            placeholder="https://githubusercontent.com",
+            help="Works with any direct CSV link from GitHub, Kaggle mirrors, or open data portals.",
+        )
+        if csv_url:
+            try:
+                df = load_remote_csv(csv_url.strip())
+                dataset_name = csv_url.strip().split("/")[-1] or "remote_dataset.csv"
+            except Exception as e:
+                st.error(f"Failed to load CSV from URL: {e}")
 
     st.divider()
     st.header("2. AI Configuration (Optional)")
@@ -41,41 +146,17 @@ with st.sidebar:
         "OpenAI API Key",
         type="password",
         placeholder="sk-...",
-        help="Optional. If left blank, the built-in deterministic audit engine will generate explanations and scripts.",
+        help="Optional. Leave blank to use the built-in deterministic audit engine.",
     )
-    st.caption("Your data is processed strictly in memory and never saved to disk.")
-
-# Load Data
-df = None
-dataset_name = ""
-
-if uploaded_file is not None:
-    try:
-        if uploaded_file.name.endswith(".csv"):
-            df = pd.read_csv(uploaded_file)
-        else:
-            df = pd.read_excel(uploaded_file)
-        dataset_name = uploaded_file.name
-    except Exception as e:
-        st.error(f"Error reading uploaded file: {e}")
-elif use_sample:
-    try:
-        df = pd.read_csv("sample_data.csv")
-        dataset_name = "sample_data.csv"
-    except FileNotFoundError:
-        st.warning("`sample_data.csv` not found. Please upload a file from the sidebar.")
-
-# Main Dashboard
+    st.caption("All datasets are processed in memory and never stored on disk.")
 if df is not None:
-    st.info(f"Currently auditing: **{dataset_name}** ({df.shape[0]} rows × {df.shape[1]} columns)")
+    st.info(f"Currently auditing: **{dataset_name}** ({df.shape[0]:,} rows × {df.shape[1]} columns)")
 
-    with st.expander("Preview Raw Dataset (First 10 Rows)", expanded=False):
-        st.dataframe(df.head(10), use_container_width=True)
+    with st.expander("Preview Raw Dataset (First 15 Rows)", expanded=False):
+        st.dataframe(df.head(15), use_container_width=True)
 
-    # Run Core Audit
     audit = run_data_audit(df)
 
-    # Top KPI Metrics
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Data Health Score", f"{audit['health_score']}%")
     col2.metric("Total Rows", f"{audit['rows']:,}")
@@ -84,18 +165,17 @@ if df is not None:
 
     st.divider()
 
-    # Interactive Tabs
-    tab1, tab2, tab3, tab4 = st.tabs([
-        "📋 Quality & Anomaly Report",
-        "📊 Visual Analytics",
-        "🤖 AI Insights & Cleaning Scripts",
-        "✅ Cleaned Dataset",
-    ])
+    tab1, tab2, tab3, tab4 = st.tabs(
+        [
+            "📋 Quality & Anomaly Report",
+            "📊 Visual Analytics",
+            "🤖 AI Insights & Cleaning Scripts",
+            "✅ Cleaned Dataset",
+        ]
+    )
 
-    # TAB 1: Quality Report
     with tab1:
         c1, c2 = st.columns(2)
-
         with c1:
             st.subheader("Missing Values by Column")
             if audit["missing_summary"]:
@@ -119,23 +199,24 @@ if df is not None:
                     with st.container(border=True):
                         st.markdown(f"**Column: `{col}`**")
                         if "outlier_count" in details:
-                            st.write(f"- Outliers detected: **{details['outlier_count']}** (Expected range: `{details['expected_range']}`)")
+                            st.write(
+                                f"- Outliers detected: **{details['outlier_count']:,}** (Expected range: `{details['expected_range']}`)"
+                            )
                             st.write(f"- Sample outlier values: `{details['outlier_samples']}`")
                         if "negative_values_count" in details:
-                            st.write(f"- Unexpected negative values: **{details['negative_values_count']}**")
+                            st.write(f"- Unexpected negative values: **{details['negative_values_count']:,}**")
             else:
                 st.success("No statistical anomalies detected in numeric columns!")
 
-        st.subheader("Duplicate Rows Detected")
+        st.subheader("Duplicate Rows Sample")
         if audit["duplicate_count"] > 0:
+            st.caption(f"Showing up to 100 duplicate rows out of {audit['duplicate_count']:,} detected.")
             st.dataframe(audit["duplicate_rows"], use_container_width=True)
         else:
             st.success("Zero duplicate rows found!")
 
-    # TAB 2: Visual Analytics
     with tab2:
         v1, v2 = st.columns(2)
-
         with v1:
             st.subheader("Missing Values Distribution")
             if audit["missing_summary"]:
@@ -158,17 +239,20 @@ if df is not None:
             st.subheader("Numeric Outlier Explorer (Box Plot)")
             if audit["numeric_cols"]:
                 selected_num_col = st.selectbox("Select numeric column to inspect outliers:", audit["numeric_cols"])
+                plot_df = df[[selected_num_col]].dropna()
+                if len(plot_df) > 5000:
+                    plot_df = plot_df.sample(5000, random_state=42)
+                    st.caption("Showing a 5,000-row random sample for smooth interactive visualization.")
                 fig_box = px.box(
-                    df,
+                    plot_df,
                     y=selected_num_col,
-                    points="all",
+                    points="outliers",
                     title=f"Distribution & Outliers for {selected_num_col}",
                 )
                 st.plotly_chart(fig_box, use_container_width=True)
             else:
                 st.info("No numeric columns available for outlier plotting.")
 
-    # TAB 3: AI Insights & Scripts
     with tab3:
         with st.spinner("Generating plain-English insights and remediation scripts..."):
             ai_output = generate_ai_insights(audit, df.columns.tolist(), api_key=api_key)
@@ -178,7 +262,6 @@ if df is not None:
 
         st.divider()
         s1, s2 = st.columns(2)
-
         with s1:
             st.subheader("🐍 Python (Pandas) Cleaning Script")
             st.code(ai_output["python_script"], language="python")
@@ -199,20 +282,19 @@ if df is not None:
                 mime="application/sql",
             )
 
-    # TAB 4: Cleaned Data
     with tab4:
-        st.subheader("Auto-Cleaned Dataset Preview")
+        st.subheader("Auto-Cleaned Dataset Preview (First 100 Rows)")
         st.markdown("Duplicates have been removed and missing values have been imputed (median for numbers, mode for text).")
         cleaned_df = audit["cleaned_df"]
-        st.dataframe(cleaned_df, use_container_width=True)
+        st.dataframe(cleaned_df.head(100), use_container_width=True)
 
         csv_bytes = cleaned_df.to_csv(index=False).encode("utf-8")
         st.download_button(
-            label="⬇️ Download Cleaned Dataset (.csv)",
+            label=f"⬇️ Download Full Cleaned Dataset ({len(cleaned_df):,} rows .csv)",
             data=csv_bytes,
             file_name=f"cleaned_{dataset_name.replace('.xlsx', '.csv')}",
             mime="text/csv",
             type="primary",
         )
 else:
-    st.info("👈 Upload a CSV/Excel file or check 'Use built-in sample messy dataset' in the sidebar to start.")
+    st.info("👈 Select a built-in Kaggle benchmark dataset, upload a file, or paste a raw CSV URL in the sidebar to begin.")

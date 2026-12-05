@@ -4,8 +4,8 @@ import numpy as np
 
 def run_data_audit(df: pd.DataFrame) -> dict:
     """
-    Runs a comprehensive data quality and anomaly audit on a Pandas DataFrame.
-    Returns a dictionary containing summary metrics, issue details, and a cleaned DataFrame.
+    Runs a high-speed, vectorized data quality and anomaly audit on a Pandas DataFrame.
+    Capable of handling large Kaggle-scale datasets (100k+ rows) efficiently.
     """
     total_rows, total_cols = df.shape
     total_cells = total_rows * total_cols
@@ -22,8 +22,10 @@ def run_data_audit(df: pd.DataFrame) -> dict:
     total_missing = int(missing_per_col.sum())
 
     # 2. Duplicate Rows Check
-    duplicate_count = int(df.duplicated().sum())
-    duplicate_rows = df[df.duplicated(keep=False)]
+    dup_mask = df.duplicated()
+    duplicate_count = int(dup_mask.sum())
+    # Cap preview to first 100 duplicate rows so UI remains fast on huge datasets
+    duplicate_rows = df[df.duplicated(keep=False)].head(100)
 
     # 3. Data Type & Date Parsing Anomalies
     type_issues = {}
@@ -33,19 +35,19 @@ def run_data_audit(df: pd.DataFrame) -> dict:
             if len(non_null) == 0:
                 continue
 
-            # Check if column looks like a date column but has invalid date strings
+            # Sample up to 10,000 rows for fast schema inference on massive files
+            sample_series = non_null.head(10000)
+
             if "date" in col.lower() or "time" in col.lower():
-                parsed_dates = pd.to_datetime(non_null, errors="coerce")
+                parsed_dates = pd.to_datetime(sample_series, errors="coerce")
                 invalid_date_count = int(parsed_dates.isnull().sum())
                 if invalid_date_count > 0:
-                    type_issues[col] = f"{invalid_date_count} invalid date format(s) detected"
-
-            # Check if text column actually contains mostly numbers (mixed types)
+                    type_issues[col] = f"{invalid_date_count} invalid date format(s) detected in sample"
             else:
-                numeric_converted = pd.to_numeric(non_null, errors="coerce")
+                numeric_converted = pd.to_numeric(sample_series, errors="coerce")
                 num_count = int(numeric_converted.notnull().sum())
-                if 0 < num_count < len(non_null):
-                    type_issues[col] = f"Mixed data types: {num_count} numeric and {len(non_null) - num_count} text values"
+                if 0 < num_count < len(sample_series):
+                    type_issues[col] = f"Mixed data types: {num_count} numeric and {len(sample_series) - num_count} text values"
 
     # 4. Statistical Outliers (IQR Method) & Negative Values on Numeric Columns
     anomalies = {}
@@ -59,21 +61,25 @@ def run_data_audit(df: pd.DataFrame) -> dict:
         q1 = series.quantile(0.25)
         q3 = series.quantile(0.75)
         iqr = q3 - q1
+        if iqr == 0:
+            continue
+
         lower_bound = q1 - 1.5 * iqr
         upper_bound = q3 + 1.5 * iqr
 
         outlier_mask = (series < lower_bound) | (series > upper_bound)
-        outlier_values = series[outlier_mask].tolist()
+        outlier_count = int(outlier_mask.sum())
+        outlier_samples = series[outlier_mask].head(5).tolist()
 
         neg_count = int((series < 0).sum())
 
         col_issues = {}
-        if len(outlier_values) > 0:
-            col_issues["outlier_count"] = len(outlier_values)
-            col_issues["outlier_samples"] = [round(float(x), 2) for x in outlier_values[:5]]
+        if outlier_count > 0:
+            col_issues["outlier_count"] = outlier_count
+            col_issues["outlier_samples"] = [round(float(x), 2) for x in outlier_samples]
             col_issues["expected_range"] = f"[{round(float(lower_bound), 2)}, {round(float(upper_bound), 2)}]"
 
-        if neg_count > 0 and any(k in col.lower() for k in ["price", "qty", "quantity", "sales", "amount", "age", "cost"]):
+        if neg_count > 0 and any(k in col.lower() for k in ["price", "qty", "quantity", "sales", "amount", "age", "cost", "salary", "fare"]):
             col_issues["negative_values_count"] = neg_count
 
         if col_issues:
@@ -90,11 +96,10 @@ def run_data_audit(df: pd.DataFrame) -> dict:
         health_score = max(0.0, round(100.0 - (missing_penalty + dup_penalty + type_penalty + anomaly_penalty), 1))
 
     # 6. Auto-Generate Cleaned DataFrame
-    cleaned_df = df.copy()
-    cleaned_df = cleaned_df.drop_duplicates()
+    cleaned_df = df.drop_duplicates().copy()
 
     for col in cleaned_df.columns:
-        if cleaned_df[col].dtype in [np.float64, np.int64]:
+        if pd.api.types.is_numeric_dtype(cleaned_df[col]):
             median_val = cleaned_df[col].median()
             cleaned_df[col] = cleaned_df[col].fillna(median_val)
         else:
